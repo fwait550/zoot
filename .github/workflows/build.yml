@@ -37,3 +37,41 @@ jobs:
           path: zoot-${{ github.ref_name }}-linux-x86_64.tar.gz
           archive: false
           if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref == 'refs/tags/v0.1.0'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: zoot-v0.1.0-linux-x86_64.tar.gz
+          skip-decompress: true
+
+      - name: Publish zoot v0.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive=zoot-v0.1.0-linux-x86_64.tar.gz
+          tar -tzf "$archive"
+          sha256sum "$archive" > "$archive.sha256"
+          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title 'zoot v0.1.0' --notes-file - <<'NOTES'
+          zoot 首个正式版本，面向 Linux Wayland 桌面。支持 Kitty 键盘协议、图像显示、剪贴板和自定义快捷键。
+
+          ### 运行 Linux x86_64 版本
+
+          在 Ubuntu 24.04 上构建。请在 Wayland 桌面下运行，并确保已安装 Wayland、xkbcommon、Pango、Cairo、libpng 和 zlib 运行库。
+
+          下载下方的 `.tar.gz` 和 `.sha256` 文件，在同一目录执行以下命令。
+
+          ```sh
+          sha256sum -c zoot-v0.1.0-linux-x86_64.tar.gz.sha256
+          tar -xzf zoot-v0.1.0-linux-x86_64.tar.gz
+          ./bin/zoot
+          ```
+
+          默认配置示例位于 `share/zoot/zoot.ini`。
+          NOTES
