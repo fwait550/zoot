@@ -720,7 +720,7 @@ fn csi(self: *Terminal, params: []const u8, final: u8) !void {
         }
         return;
     }
-    if (prefix == '>' and final == 'q') return self.reply("\x1bP>|zoot(0.1.0)\x1b\\", .{});
+    if (prefix == '>' and final == 'q') return self.reply("\x1bP>|zoot(0.1.1)\x1b\\", .{});
     if (final == 'u' and prefix != 0) {
         const keyboard = &s.keyboard;
         const flags: u5 = @truncate(first);

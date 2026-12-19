@@ -126,7 +126,7 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
             return 0;
         },
         .version => {
-            _ = c.puts("zoot 0.1.0");
+            _ = c.puts("zoot 0.1.1");
             return 0;
         },
         .run => {},
