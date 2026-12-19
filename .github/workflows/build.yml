@@ -1,4 +1,4 @@
-name: Build version tag
+name: Build and publish version tag
 
 on:
   push:
@@ -7,6 +7,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  ARCHIVE: zoot-${{ github.ref_name }}-linux-x86_64.tar.gz
 
 jobs:
   build:
@@ -30,10 +33,31 @@ jobs:
       - name: Build and package
         run: |
           zig build --release=fast
-          tar -C zig-out -czf "zoot-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" bin/zoot share/zoot/zoot.ini
+          tar -C zig-out -czf "$ARCHIVE" bin/zoot share/zoot/zoot.ini
 
       - uses: actions/upload-artifact@v7
         with:
-          path: zoot-${{ github.ref_name }}-linux-x86_64.tar.gz
+          path: ${{ env.ARCHIVE }}
           archive: false
           if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.ARCHIVE }}
+          skip-decompress: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -tzf "$ARCHIVE" bin/zoot share/zoot/zoot.ini
+          sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "zoot $GITHUB_REF_NAME" --generate-notes
