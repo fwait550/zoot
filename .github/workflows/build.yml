@@ -1,20 +1,62 @@
-name: Build and publish version tag
+name: Publish a new version from main
 
 on:
   push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+    branches: [main]
+    paths: [build.zig.zon]
 
 permissions:
   contents: read
 
-env:
-  ARCHIVE: zoot-${{ github.ref_name }}-linux-x86_64.tar.gz
-
 jobs:
-  build:
+  version:
     if: github.actor == 'fwait550' && !github.event.deleted
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.detect.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect a version bump
+        id: detect
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          read_version() {
+            git show "$1:build.zig.zon" | sed -nE 's/^[[:space:]]*\.version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p'
+          }
+          old=$(read_version "$BEFORE")
+          new=$(read_version "$GITHUB_SHA")
+          for version in "$old" "$new"; do
+            if [[ ! $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo 'Expected a major.minor.patch version in build.zig.zon' >&2
+              exit 1
+            fi
+          done
+          if [[ "$new" == "$old" ]]; then
+            echo 'Version unchanged, skipping publication.'
+            exit 0
+          fi
+          if ! printf '%s\n' "$old" "$new" | sort -VC; then
+            echo 'Version decreased, skipping publication.'
+            exit 0
+          fi
+          if git show-ref --quiet --verify "refs/tags/v$new"; then
+            echo "Tag v$new already exists, skipping publication."
+            exit 0
+          fi
+          echo "tag=v$new" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    env:
+      ARCHIVE: zoot-${{ needs.version.outputs.tag }}-linux-x86_64.tar.gz
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,9 +72,13 @@ jobs:
       - name: Set up Zig from build.zig.zon
         uses: mlugg/setup-zig@v2
 
-      - name: Build and package
+      - name: Test, build and package
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
+          zig build test
           zig build --release=fast
+          test "$(zig-out/bin/zoot --version)" = "zoot ${TAG#v}"
           tar -C zig-out -czf "$ARCHIVE" bin/zoot share/zoot/zoot.ini
 
       - uses: actions/upload-artifact@v7
@@ -42,22 +88,25 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      ARCHIVE: zoot-${{ needs.version.outputs.tag }}-linux-x86_64.tar.gz
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: ${{ env.ARCHIVE }}
           skip-decompress: true
 
-      - name: Publish GitHub Release
+      - name: Tag the tested commit and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tar -tzf "$ARCHIVE" bin/zoot share/zoot/zoot.ini
           sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
-          gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "zoot $GITHUB_REF_NAME" --generate-notes
+          gh release create "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "zoot $TAG" --generate-notes
