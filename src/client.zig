@@ -68,6 +68,7 @@ pub fn run(alloc: std.mem.Allocator, options: Options, env: [*c][*c]u8) !u8 {
     const size = self.renderer.size;
     self.term = try zoot.Terminal.init(alloc, options.cols, options.rows, size, options.config.appearance);
     defer self.term.deinit();
+    self.term.on_clipboard = Clipboard.packet;
     self.window = try Window.connect(@intCast(options.cols * size.width + 2 * Renderer.padding), @intCast(options.rows * size.height + 2 * Renderer.padding));
     defer self.window.deinit();
     defer {
@@ -261,11 +262,15 @@ fn clearSelection(self: *Client) void {
     self.thaw();
 }
 
-fn flush(self: *Client) void {
+pub fn flush(self: *Client) void {
     const pty = if (self.pty) |*pty| pty else return;
-    if (self.write_watch != 0 or self.term.replies.items.len == 0) return;
+    if (self.write_watch != 0) return;
+    // Yield between batches even if the application drains the PTY immediately.
+    if (self.clipboard.reply.bytes != null) self.clipboard.fill(&self.term) catch |err| return self.fail(err);
+    if (self.term.replies.items.len == 0) return;
     const finished = pty.flush(&self.term) catch |err| return self.fail(err);
-    if (!finished) self.write_watch = c.g_unix_fd_add(pty.fd, c.G_IO_OUT, writable, self);
+    if (!finished or self.clipboard.reply.bytes != null)
+        self.write_watch = c.g_unix_fd_add(pty.fd, c.G_IO_OUT, writable, self);
 }
 fn writable(_: c_int, _: c.GIOCondition, data: ?*anyopaque) callconv(.c) c_int {
     const self = client(data);
@@ -393,6 +398,7 @@ fn render(self: *Client) !void {
 pub fn focus(self: *Client, focused: bool) void {
     if (self.closed) return;
     self.focused = focused;
+    if (!focused) self.clipboard.revoke();
     self.cursor_state = .{};
     if (self.term.modes.focus) self.send(if (focused) "\x1b[I" else "\x1b[O");
     self.redraw();
@@ -458,7 +464,17 @@ pub fn shortcut(self: *Client, key: u32, mods: input.Mods) ?bool {
         self.linkKey(key, mods);
         return false;
     }
-    const action = self.options.config.shortcuts.match(key, mods) orelse return null;
+    const action = self.options.config.shortcuts.match(key, mods) orelse {
+        // A local application may otherwise try a text-only clipboard helper.
+        // Keep Ctrl+V available to shells, editors and explicit key bindings.
+        if (self.term.modes.paste_events and mods.code() == (input.Mods{ .ctrl = true }).code() and
+            c.xkb_keysym_to_lower(key) == 'v' and self.options.config.shortcuts.defaultPaste() and self.clipboard.hasPng())
+        {
+            self.clipboard.paste(false);
+            return false;
+        }
+        return null;
+    };
     switch (action) {
         .copy => self.copy(false),
         .paste => self.clipboard.paste(false),

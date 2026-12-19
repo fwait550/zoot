@@ -161,6 +161,7 @@ test "child arguments pass through untouched and server flags are not accepted" 
 
 test {
     _ = @import("input.zig");
+    _ = @import("clipboard.zig");
     _ = @import("keyboard.zig");
     _ = @import("selection.zig");
     _ = @import("box.zig");

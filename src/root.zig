@@ -27,6 +27,16 @@ test "redrawing identical text stays clean but changed styles and combining mark
     try expect(g.row(0).dirty_end == 5 and !g.row(0).hasMarks(4));
 }
 
+test "paste events are independent of bracketed paste and reset with terminal modes" {
+    var term = try Terminal.init(std.testing.allocator, 10, 5, size, .{});
+    defer term.deinit();
+    try term.feed("\x1b[?5522$p\x1b[?2004;5522h\x1b[?5522$p\x1b[?5522l\x1b[?5522$p");
+    try expectEqualStrings("\x1b[?5522;2$y\x1b[?5522;1$y\x1b[?5522;2$y", term.replies.items);
+    try expect(term.modes.paste and !term.modes.paste_events);
+    try term.feed("\x1b[?5522h\x1bc");
+    try expect(!term.modes.paste_events);
+}
+
 test "REP obeys the viewport bound, wrap mode and current style" {
     var term = try Terminal.init(std.testing.allocator, 35, 32, size, .{});
     defer term.deinit();

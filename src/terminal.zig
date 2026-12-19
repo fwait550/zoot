@@ -170,6 +170,7 @@ pub const Modes = struct {
     reverse: bool = false,
     focus: bool = false,
     paste: bool = false,
+    paste_events: bool = false,
     alternate_scroll: bool = true,
     synchronized: bool = false,
     report_size: bool = false,
@@ -203,6 +204,9 @@ replies: std.ArrayList(u8) = .empty,
 title: [1024:0]u8 = @splat(0),
 title_dirty: bool = false,
 bell: bool = false,
+// The frontend handles OSC 5522 synchronously while the parser buffer is
+// borrowed. A null packet revokes any outstanding paste authorization.
+on_clipboard: ?*const fn (*Terminal, ?[]const u8) void = null,
 
 pub fn init(alloc: Allocator, cols: usize, rows: usize, size: Graphics.CellSize, appearance: Appearance) !Terminal {
     var normal = try Screen.init(alloc, cols, rows, 5000, appearance);
@@ -505,6 +509,7 @@ fn writeScalar(self: *Terminal, cp: u21, w: u2) !void {
 }
 
 fn reset(self: *Terminal, hard: bool) void {
+    if (self.on_clipboard) |handle| handle(self, null);
     self.modes = .{};
     self.normal.keyboard = .{};
     self.alternate.keyboard = .{};
@@ -590,6 +595,7 @@ fn modeFlag(self: *Terminal, private: bool, mode: usize) ?*bool {
         2004 => &m.paste,
         2026 => &m.synchronized,
         2048 => &m.report_size,
+        5522 => &m.paste_events,
         else => null,
     };
 }
@@ -609,6 +615,9 @@ fn setMode(self: *Terminal, private: bool, mode: usize, enabled: bool) !void {
                 s.cursor.wrap = false;
             },
             2048 => if (enabled) try self.reportSize(),
+            5522 => if (!enabled) {
+                if (self.on_clipboard) |handle| handle(self, null);
+            },
             else => {},
         };
     } else if (private) switch (mode) {
@@ -878,6 +887,10 @@ fn osc(self: *Terminal, data: []const u8) !void {
         110 => self.palette.fg = self.palette.base.fg,
         111 => self.palette.bg = self.palette.base.bg,
         112 => self.palette.caret = self.appearance.cursor_color,
+        5522 => {
+            if (self.on_clipboard) |handle| handle(self, text);
+            return;
+        },
         else => return,
     }
     if (changed) {

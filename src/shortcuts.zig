@@ -50,6 +50,10 @@ pub fn set(self: *Shortcuts, name: []const u8, value: []const u8) !void {
     binding.* = .{ .custom = .{ .sym = sym, .mods = mods } };
 }
 
+pub fn defaultPaste(self: *const Shortcuts) bool {
+    return self.bindings[@backingInt(Action.paste)] == .default;
+}
+
 pub fn match(self: *const Shortcuts, sym: u32, mods: input.Mods) ?Action {
     const lower = c.xkb_keysym_to_lower(sym);
     // Explicit bindings take precedence over defaults, including zoom aliases.
