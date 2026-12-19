@@ -111,7 +111,9 @@ fn setVariant(self: *Renderer, variant: u2) void {
 }
 
 fn float(n: anytype) f64 {
-    return @floatFromInt(n);
+    // Grid coordinates and color components fit in a signed integer. Avoid
+    // the extra instructions for a full-range u64 conversion on x86-64.
+    return @floatFromInt(@as(i64, @intCast(n)));
 }
 
 pub fn color(cr: *c.cairo_t, rgb: u32) void {
@@ -487,24 +489,27 @@ pub fn draw(self: *Renderer, cr: *c.cairo_t, term: *Terminal, frame: Cursor.Fram
     const g = &s.cells;
     c.cairo_save(cr);
     defer c.cairo_restore(cr);
+    // Clip and fill cells on the same device-pixel boundaries. Antialiasing
+    // adjacent rows separately leaves a dark seam at fractional scales.
     c.cairo_translate(cr, float(self.origin.x), float(self.origin.y));
-    if (!area.all) {
-        // At fractional output scales, avoid blending stale edge pixels into
-        // new glyphs along the boundary of an incremental redraw.
-        c.cairo_set_antialias(cr, c.CAIRO_ANTIALIAS_NONE);
+    color(cr, if (term.modes.reverse) term.palette.fg else term.palette.bg);
+    c.cairo_set_antialias(cr, c.CAIRO_ANTIALIAS_NONE);
+    if (area.all) {
+        // Clear the margins too. Partial damage is already inside the grid.
+        c.cairo_paint(cr);
+        c.cairo_rectangle(cr, 0, 0, float(g.cols * self.size.width), float(g.rows * self.size.height));
+        c.cairo_clip(cr);
+    } else {
         for (area.first..area.end) |y| {
             const span = area.spans[y];
             if (!span.empty()) c.cairo_rectangle(cr, float(span.left * self.size.width), float(y * self.size.height), float((span.right - span.left) * self.size.width), float(self.size.height));
         }
         c.cairo_clip(cr);
-        c.cairo_set_antialias(cr, c.CAIRO_ANTIALIAS_DEFAULT);
+        c.cairo_paint(cr);
     }
-    color(cr, if (term.modes.reverse) term.palette.fg else term.palette.bg);
-    c.cairo_paint(cr);
-    c.cairo_rectangle(cr, 0, 0, float(g.cols * self.size.width), float(g.rows * self.size.height));
-    c.cairo_clip(cr);
     s.graphics.paint(cr, .below_background, g, self.view, self.size);
     self.backgrounds(cr, term, area);
+    c.cairo_set_antialias(cr, c.CAIRO_ANTIALIAS_DEFAULT);
     s.graphics.paint(cr, .below_text, g, self.view, self.size);
     for (area.first..area.end) |y| {
         const span = area.spans[y];
@@ -544,6 +549,47 @@ pub fn draw(self: *Renderer, cr: *c.cairo_t, term: *Terminal, frame: Cursor.Fram
         color(cr, term.palette.bg);
         drawLayout(cr, self.layout, left, top + self.layoutOffset(), width, @intFromFloat(width));
         underline(cr, 1, left, top + float(self.size.height), width);
+    }
+}
+
+test "fractional scale leaves no seams in selected or colored rows" {
+    var renderer = Renderer.init("Monospace 12");
+    defer renderer.deinit();
+    // Odd cell dimensions put internal edges between device pixels.
+    renderer.size = .{ .width = 9, .height = 19 };
+    var term = try Terminal.init(std.testing.allocator, 4, 4, renderer.size, .{});
+    defer term.deinit();
+    try term.feed("\x1b[?25l\x1b[48;2;32;96;160m");
+    try term.feed(&@as([16]u8, @splat(' ')));
+    var cursor: Cursor = .{};
+    const frame = cursor.frame(&term, 0, true, false, .{});
+    const selection: Selection = .{ .anchor = .{ .x = 0, .y = 0 }, .end = .{ .x = 3, .y = 3 } };
+    const width = 4 * 9 + 2 * padding;
+    const height = 4 * 19 + 2 * padding;
+    var pixels: [width * height * 4]u32 = undefined;
+    for ([_]f64{ 1, 1.25, 1.5, 2 }) |scale| {
+        const w: usize = @intFromFloat(width * scale);
+        const h: usize = @intFromFloat(height * scale);
+        const margin: usize = @intFromFloat(padding * scale);
+        const surface = c.cairo_image_surface_create_for_data(@ptrCast(&pixels), c.CAIRO_FORMAT_RGB24, @intCast(w), @intCast(h), @intCast(w * 4));
+        defer c.cairo_surface_destroy(surface);
+        c.cairo_surface_set_device_scale(surface, scale, scale);
+        const cr = c.cairo_create(surface).?;
+        defer c.cairo_destroy(cr);
+        term.screen().cells.dirty_all = true;
+        for ([_]?Selection{ null, selection, null }) |sel| {
+            var damage: Damage = .{};
+            _ = try renderer.update(&damage, &term, sel, frame, false);
+            renderer.draw(cr, &term, frame, "", &damage);
+            c.cairo_surface_flush(surface);
+            const fill = if (sel != null) term.palette.accent else @as(u32, 0x2060a0);
+            for (0..h) |y| {
+                for (pixels[y * w ..][0..w], 0..) |pixel, x| {
+                    const inside = x >= margin and x < w - margin and y >= margin and y < h - margin;
+                    try std.testing.expectEqual(if (inside) fill else term.palette.bg, pixel & 0xffffff);
+                }
+            }
+        }
     }
 }
 
