@@ -66,6 +66,9 @@ fn sourceModules(b: *std.Build, native: *std.Build.Module, options: std.Build.Mo
     opts.root_source_file = b.path("src/root.zig");
     const core = if (kind == .app) b.addModule("zoot", opts) else b.createModule(opts);
     core.addImport("c", native);
+    const metadata = b.addOptions();
+    metadata.addOption([:0]const u8, "version", @import("build.zig.zon").version);
+    core.addOptions("metadata", metadata);
     opts.root_source_file = b.path("src/main.zig");
     const client = b.createModule(opts);
     client.addImport("c", native);

@@ -23,7 +23,7 @@ pub fn environment(directory: ?[:0]const u8, term: [:0]const u8) ![*c][*c]u8 {
     env = c.g_environ_setenv(env, "TERM", term.ptr, 1);
     env = c.g_environ_setenv(env, "COLORTERM", "truecolor", 1);
     env = c.g_environ_setenv(env, "TERM_PROGRAM", "zoot", 1);
-    return c.g_environ_setenv(env, "TERM_PROGRAM_VERSION", "0.1.1", 1);
+    return c.g_environ_setenv(env, "TERM_PROGRAM_VERSION", Terminal.version.ptr, 1);
 }
 
 fn dimensions(term: *Terminal) c.struct_winsize {

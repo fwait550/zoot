@@ -7,6 +7,7 @@ const Graphics = @import("graphics.zig");
 const placeholder = @import("placeholder.zig");
 const Allocator = std.mem.Allocator;
 const Terminal = @This();
+pub const version = @import("metadata").version;
 
 pub const Cursor = struct {
     x: usize = 0,
@@ -720,7 +721,7 @@ fn csi(self: *Terminal, params: []const u8, final: u8) !void {
         }
         return;
     }
-    if (prefix == '>' and final == 'q') return self.reply("\x1bP>|zoot(0.1.1)\x1b\\", .{});
+    if (prefix == '>' and final == 'q') return self.reply("\x1bP>|zoot(" ++ version ++ ")\x1b\\", .{});
     if (final == 'u' and prefix != 0) {
         const keyboard = &s.keyboard;
         const flags: u5 = @truncate(first);
